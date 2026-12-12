@@ -72,7 +72,7 @@ async function callServer(text, platform) {
     });
     if (r.status === 413) return { error: 'too_long' };
     // 403(출처), 422, 429, 5xx는 모두 서버 응답 오류로 묶는다
-    if (!r.ok) return { error: 'server_error', status: r.status };
+    if (!r.ok) return { error: 'server_error' };
     return { data: await r.json() };
   } catch {
     return { error: 'server_error' }; // 타임아웃, 네트워크 오류, JSON 오류
@@ -92,7 +92,6 @@ async function applyResult(tabId, col, bodyHash, result, fresh, prev) {
     status: 'done',
     error: null,
     platform: col.platform,
-    saveGuard: col.saveGuard || null,
     snapshotId: col.snapshotId,
     analysisId: fresh ? crypto.randomUUID() : prev.analysisId,
     bodyHash,
@@ -101,9 +100,9 @@ async function applyResult(tabId, col, bodyHash, result, fresh, prev) {
     warnings: result.warnings,
     partial: result.partial,
     bodyChanged: false,
-    // 새 분석이 끝나면 선택과 보정 결과를 비운다. 같은 본문 재사용이면 유지한다
+    // 새 분석이 끝나면 선택과 넣기 결과를 비운다. 같은 본문 재사용이면 유지한다
     selected: fresh ? [] : prev.selected || [],
-    fix: fresh ? {} : prev.fix || {},
+    inserted: fresh ? {} : prev.inserted || {},
   });
   await pushState(tabId, 'state');
   return st;

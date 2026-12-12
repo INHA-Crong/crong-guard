@@ -1,29 +1,22 @@
-"""3.2.2 처리 흐름 전체: analyze(text, platform) -> 3.2.3 응답 dict.
+"""3.2.2 처리 흐름 전체: analyze(text) -> 3.2.3 응답 dict.
 
 입력 수신 -> 문장 분리 -> 탐지(정규식, 모델) -> 후처리 -> 출력.
 모델 로딩·추론에 실패하면 모델을 건너뛰고 정규식 결과만으로 후처리하며 partial=True로 둔다(3.2.8).
-본문과 탐지 문자열은 로그에 남기지 않는다. 로그는 글자 수, 유형별 개수, partial, 처리 시간만.
+본문 길이 제한(413)과 요청 기록(글자 수, 유형별 개수, partial, 처리 시간)은 server.py가 맡는다. 본문과 탐지 문자열은 로그에 남기지 않는다.
 사용: BP_MODEL_DIR=모델 폴더 python3 pipeline.py  (글을 입력해 시험)
 """
 import logging
 import os
 import sys
-import time
-from collections import Counter
 
 import model_infer as M
 import post_rules as P
 import regex_detector as R
 from sentence import split_sentences
 
-MAX_CHARS = 10_000
 WARN_PARTIAL = "일부 유형을 탐지하지 못했습니다."
 log = logging.getLogger("detector")
 _model = None  # 서버 시작 시 load()로 한 번만 불러온다
-
-
-class TextTooLong(ValueError):
-    """본문이 10,000자를 넘음. API 계층이 413으로 바꾼다(3.2.8)."""
 
 
 def load(path=None):
@@ -38,10 +31,7 @@ def load(path=None):
     return _model is not None
 
 
-def analyze(text, platform="tistory"):
-    if len(text) > MAX_CHARS:
-        raise TextTooLong(len(text))
-    t0 = time.perf_counter()
+def analyze(text):
     sentences = split_sentences(text)
     regex_spans = R.find(text)
     model_spans, partial = [], _model is None
@@ -57,8 +47,6 @@ def analyze(text, platform="tistory"):
     items = P.merge(regex_spans, model_spans, text)
     sents = P.mark_sentences(sentences, items)
     P.to_utf16(text, items, sents)
-    log.info("analyze chars=%d counts=%s partial=%s ms=%.0f", len(text), dict(Counter(d["type"] for d in items)),
-             partial, (time.perf_counter() - t0) * 1000)
     return {"sentences": sents, "detections": items, "partial": partial, "warnings": [WARN_PARTIAL] if partial else []}
 
 
@@ -71,11 +59,6 @@ def _check():
         assert r["partial"] is True and r["warnings"] == [WARN_PARTIAL]
         assert [(d["type"], d["text"], d["source"]) for d in r["detections"]] == [("전화번호", "010-1234-5678", "regex")]
         assert [s["contains"] for s in r["sentences"]] == [False, True]
-        try:
-            analyze("가" * (MAX_CHARS + 1))
-            raise AssertionError("10,000자 초과가 통과함")
-        except TextTooLong:
-            pass
         assert analyze("") == {"sentences": [], "detections": [], "partial": True, "warnings": [WARN_PARTIAL]}
     finally:
         _model = saved

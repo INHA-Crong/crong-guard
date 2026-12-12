@@ -65,5 +65,5 @@ export function createRenderManager({ onStatus }) {
   }
 
   init();
-  return { init, render, status: () => status };
+  return { render, status: () => status };
 }

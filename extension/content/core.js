@@ -1,8 +1,8 @@
 // 공통 코어 (설계서 3.1.4 '공통 코어'). 글쓰기 페이지의 격리 환경에서 도는 흐름 담당 모듈.
 // 순서, 상태, 메시지를 맡고 사이트별 방법은 어댑터와 공용 도구(PG.dom)에 맡긴다.
 // 사이트를 판단하는 if는 pickAdapter() 한 곳에만 있다.
-// v0.7: 탐지한 단어를 Range로 붙잡아 단어만 칠하고(하이라이트), 사용자가 고른 단어 자리를 그 자리에서 난독화 이미지로 바꾼다(자동 삽입).
-// DOM 작업은 하이라이트·자동 삽입 모듈(word-replace.js)이 하고, 클립보드와 붙여넣기 보정은 쓰지 않는다.
+// 탐지한 단어를 Range로 붙잡아 단어만 칠하고(하이라이트), 사용자가 고른 단어 자리를 그 자리에서 난독화 이미지로 바꾼다(자동 삽입).
+// 칠하기와 이미지 넣기는 word-replace.js가, 본문 위치와 Range 사이 변환은 공용 도구가 한다.
 (() => {
   'use strict';
   const PG = self.PG;
@@ -19,6 +19,7 @@
     chosen: new Set(), // 패널에서 고른 항목 (하이라이트를 진하게)
     inserting: false, // 이미지를 넣는 중 (넣는 일 자체를 '본문 변경'으로 알리지 않기 위해)
     seq: 0,
+    manual: 0, // 직접 추가한 항목 번호
   };
   let observer = null;
   let bodyTimer = null;
@@ -69,7 +70,7 @@
     attach(ed);
     const { text, map } = S.adapter.extract(ed);
     S.snap = { id: `${++S.seq}-${fnv(text)}-${text.length}`, text, map, changedSent: false };
-    return { text, snapshotId: S.snap.id, platform: S.adapter.name, saveGuard: guardState() };
+    return { text, snapshotId: S.snap.id, platform: S.adapter.name };
   }
 
   // 스냅샷이 같고 본문이 그대로일 때만 결과를 확정한다. 확정하면 항목마다 단어 자리(Range)를 만들어 두고 칠한다.
@@ -149,6 +150,91 @@
     chrome.runtime.sendMessage({ type: 'BODY_CHANGED', snapshotId: S.snap.id }).catch(() => {});
   }
 
+  // ---------- 직접 추가 (미탐 보완) ----------
+  // 사용자가 작성창에서 드래그한 글자를 항목으로 더하고, 본문의 같은 글자도 모두 더한다. 더한 항목은 고른 상태로 칠한다.
+  // 새 범위가 기존 항목을 감싸면 그 항목을 대신하고('김민' -> '김민수'), 기존 항목 안에 있거나 걸치면 더하지 않는다.
+  // 위치는 지금 본문 기준이라, 분석한 뒤 사용자가 본문을 고쳤으면 받지 않는다 (본문에 넣기로 바뀐 것은 기준에 반영되어 있다)
+  const MANUAL_MAX = 64; // 렌더링 워커가 받는 최대 길이
+  const BULK_MIN = 2; // 같은 글자를 함께 더하는 최소 글자 수. 한 글자는 다른 단어 속에도 있어서 드래그한 곳만 더한다
+  const BULK_MAX = 20; // 같은 글자가 이보다 많으면(드래그한 곳 포함) 드래그한 곳만 더한다
+
+  // 새 자리 a와 기존 항목 자리 b의 관계: 안 겹침 null | 같은 자리 'same' | a가 b를 감쌈 'wraps' | b 안에 있거나 걸침 'clash'
+  function relation(a, b) {
+    if (a.compareBoundaryPoints(Range.END_TO_START, b) >= 0 || a.compareBoundaryPoints(Range.START_TO_END, b) <= 0) return null;
+    const s = a.compareBoundaryPoints(Range.START_TO_START, b);
+    const t = a.compareBoundaryPoints(Range.END_TO_END, b);
+    if (s === 0 && t === 0) return 'same';
+    return s <= 0 && t >= 0 ? 'wraps' : 'clash';
+  }
+
+  function addSelection() {
+    if (!S.result || !S.editor || !S.editor.isConnected) return { ok: false, reason: 'no_result' };
+    const cur = S.adapter.extract(S.editor);
+    if (cur.text !== S.snap.text) return { ok: false, reason: 'body_edited' };
+    const sel = S.doc.getSelection();
+    const r = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+    if (!r || r.collapsed || !S.editor.contains(r.commonAncestorContainer)) return { ok: false, reason: 'no_selection' };
+    const span = D.fromRange(cur.map, r);
+    if (!span) return { ok: false, reason: 'no_selection' };
+    // 앞뒤 공백을 뺀다 (Windows에서 두 번 클릭하면 뒤 공백까지 잡힌다)
+    let [start, end] = span;
+    while (start < end && /\s/.test(cur.text[start])) start++;
+    while (end > start && /\s/.test(cur.text[end - 1])) end--;
+    const text = cur.text.slice(start, end);
+    if (!text) return { ok: false, reason: 'no_selection' };
+    if (text.length > MANUAL_MAX || text.includes('\n')) return { ok: false, reason: 'bad_selection' };
+
+    // 드래그한 자리를 먼저 보고, 그다음 겹치지 않는 같은 글자 자리를 본다
+    const spots = [start];
+    let limited = null; // 같은 글자를 함께 더하지 못한 까닭: 'single'(한 글자) | 'many'(너무 많음)
+    let found = 1;
+    if (text.length < BULK_MIN) {
+      limited = 'single';
+    } else {
+      for (let i = cur.text.indexOf(text); i >= 0; i = cur.text.indexOf(text, i + text.length)) {
+        if (i + text.length <= start || i >= end) spots.push(i);
+      }
+      found = spots.length;
+      if (found > BULK_MAX) {
+        spots.length = 1; // 드래그한 곳만
+        limited = 'many';
+      }
+    }
+    const added = [];
+    const removed = new Set();
+    for (const at of spots) {
+      const dragged = at === start;
+      const rg = D.toRange(cur.map, at, at + text.length);
+      // 사이에 이미지가 끼어 있으면 넣을 때 그 이미지까지 지워지므로 받지 않는다
+      if (!rg || rg.toString() !== text || rg.cloneContents().querySelector('img')) {
+        if (dragged) return { ok: false, reason: 'bad_selection' };
+        continue;
+      }
+      const hit = [...S.ranges].map(([id, e]) => [id, relation(rg, e)]).filter(([, k]) => k);
+      if (hit.some(([, k]) => k === 'same')) continue; // 그 자리 그대로 이미 탐지되어 있다
+      if (hit.some(([, k]) => k === 'clash')) {
+        if (dragged) return { ok: false, reason: 'overlap' };
+        continue;
+      }
+      for (const [id] of hit) removed.add(id);
+      added.push({ at, rg });
+    }
+    if (!added.length) return { ok: false, reason: 'already' };
+    added.sort((a, b) => a.at - b.at);
+    const items = added.map(({ at }) => ({ itemId: `mk-${++S.manual}`, type: '직접 추가', text, start: at, end: at + text.length, source: 'manual' }));
+    S.result.items = S.result.items.filter((i) => !removed.has(i.itemId)).concat(items);
+    for (const id of removed) {
+      S.ranges.delete(id);
+      S.chosen.delete(id);
+    }
+    items.forEach((it, k) => {
+      S.ranges.set(it.itemId, added[k].rg);
+      S.chosen.add(it.itemId);
+    });
+    paint();
+    return { ok: true, snapshotId: S.result.snapshotId, items, removed: [...removed], ...(limited ? { limited, found } : {}) };
+  }
+
   // ---------- 글꼴 측정 (변환 입력) ----------
   const DEFAULT_STYLE = { fontSize: 16, color: 'rgb(0, 0, 0)', ascent: 14.4, descent: 4, maxWidth: 600 };
 
@@ -220,7 +306,7 @@
       const r = res[i] || { ok: false, reason: 'changed' };
       if (r.reason !== 'changed') S.ranges.delete(p.itemId); // 넣은 단어의 Range는 더 쓰지 않는다
       const diff = r.dTop != null && r.dBottom != null ? Math.max(Math.abs(r.dTop), Math.abs(r.dBottom)) : null;
-      return { itemId: p.itemId, ok: !!r.ok, reason: r.reason || '', heightDiff: diff, dTop: r.dTop ?? null, dBottom: r.dBottom ?? null, structure: r.structure || '', ms: r.ms || 0, saveCheck: r.ok ? check : null };
+      return { itemId: p.itemId, ok: !!r.ok, reason: r.reason || '', heightDiff: diff, saveCheck: r.ok ? check : null };
     });
     // 넣은 뒤의 본문을 새 기준으로 삼는다 (우리가 바꾼 것을 사용자가 고친 것으로 알리지 않기 위해)
     if (S.snap && !S.snap.changedSent && S.editor && S.editor.isConnected) {
@@ -229,7 +315,9 @@
       S.snap.map = cur.map;
     }
     paint();
-    for (const result of out) chrome.runtime.sendMessage({ type: 'FIX_RESULT', result }).catch(() => {});
+    // 넣은 것이 있으면 저장 보정 모듈(페이지 문맥)에 알려, 에디터와 페이지가 바뀐 글을 알게 한다
+    if (out.some((o) => o.ok)) document.dispatchEvent(new CustomEvent('pg:inserted'));
+    for (const result of out) chrome.runtime.sendMessage({ type: 'INSERT_RESULT', result }).catch(() => {});
     return out;
   }
 
@@ -257,6 +345,9 @@
       case 'CONTEXT':
         reply(context(m.snapshotId, m.itemIds));
         break;
+      case 'ADD_SELECTION':
+        reply(addSelection());
+        break;
       case 'INSERT':
         insertAll(Array.isArray(m.items) ? m.items : []).then(reply, () => reply([]));
         return true; // 결과를 비동기로 돌려준다
@@ -266,7 +357,5 @@
     return false;
   }
 
-  // 테스트에서 안쪽 함수를 부를 수 있게 노출한다 (확장 동작에는 영향 없음)
-  PG.core = { start, pickAdapter, collect, setResult, highlight, measure, context, insertAll, state: S };
   start();
 })();

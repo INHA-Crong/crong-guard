@@ -2,12 +2,14 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 let chromium;
 try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require('/usr/lib/node_modules/playwright')); }
 const EXT = new URL('../extension', import.meta.url).pathname;
-const OUT = process.env.PG_SHOT_DIR || '/tmp/claude-0/shot';
+const OUT = process.env.PG_SHOT_DIR || path.join(os.tmpdir(), 'crong-guard-shot');
 fs.mkdirSync(OUT, { recursive: true });
 const read = (p) => fs.readFileSync(`${EXT}/${p}`, 'utf8');
 const demo = fs.readFileSync(new URL('../mock-server/demo.html', import.meta.url).pathname, 'utf8');
@@ -42,9 +44,8 @@ try {
   const e = (id) => ({ itemId: id, dataUrl: png, displayWidth: 46, displayHeight: 23, baselineDepth: 5 });
   const out = await send({ type: 'INSERT', items: [e('it-0'), e('it-1')] });
   assert.ok(out.every((r) => r.ok), JSON.stringify(out));
-  assert.ok(out.every((r) => r.structure === 'p > img'), JSON.stringify(out));
-  assert.ok(out.every((r) => typeof r.dTop === 'number' && typeof r.dBottom === 'number'), '실제 크롬에서는 정렬 값이 나온다');
-  console.log('   정렬 값', JSON.stringify(out.map((r) => [r.dTop, r.dBottom])));
+  assert.ok(out.every((r) => typeof r.heightDiff === 'number'), '실제 크롬에서는 정렬 값이 나온다');
+  console.log('   정렬 값', JSON.stringify(out.map((r) => r.heightDiff)));
   assert.equal(await pg.evaluate(() => document.querySelectorAll('#editor p').length), 4);
   assert.equal(await pg.evaluate(() => document.querySelectorAll('#editor p')[1].textContent), '저는 이고, 연락은 로 하시면 됩니다.');
   assert.deepEqual(await painted(), { found: ['abc123@example.com'], chosen: [] });

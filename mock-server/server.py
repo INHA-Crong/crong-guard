@@ -22,7 +22,7 @@ MODE = os.environ.get("PG_ANALYZER", "mock")
 ALLOWED_ORIGIN = os.environ.get("PG_ALLOWED_ORIGIN", "")
 
 if MODE == "pipeline":
-    import pipeline  # 모델 담당자의 detector (같은 폴더에 복사해 둠)
+    import pipeline  # 정규식 + 모델 탐지 흐름 (pipeline.py)
     from pipeline import analyze as run_analyze  # pipeline.analyze(text) -> dict
 
     # 서버 시작 시 한 번 불러온다. 실패해도 서버는 뜨고, 정규식 결과만 partial=true로 응답한다

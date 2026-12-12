@@ -18,6 +18,7 @@ const view = {
   zoom: new Set(), // 미리보기를 크게 본 항목
   partialShown: false, // 부분 지원 안내를 이 패널에서 이미 띄웠는가
   partialClosed: false,
+  manualNote: null, // 직접 추가 결과 문구 { text, bad }
 };
 
 function el(name, cls, ...children) {
@@ -40,6 +41,8 @@ const TAGS = {
   성별: { label: '성별', cls: 't-person' },
   가족정보: { label: '가족정보', cls: 't-family' },
 };
+// 탐지 출처. 직접 추가한 항목은 태그가 '직접 추가'라서 따로 적지 않는다
+const SOURCE = { regex: '정규식', model: '모델' };
 const tag = (type) => {
   const t = TAGS[type] || { label: type, cls: '' };
   return el('span', `tag ${t.cls}`, t.label);
@@ -62,6 +65,7 @@ async function refresh() {
     view.notes.clear();
     view.open.clear();
     view.zoom.clear();
+    view.manualNote = null;
     view.tab = 'scan';
   }
   await maybeShowPartial();
@@ -97,7 +101,7 @@ function statusKind() {
   return 'idle';
 }
 
-function fixText(f) {
+function insertNote(f) {
   if (!f) return null;
   let text;
   if (f.ok) {
@@ -134,7 +138,7 @@ function drawChecklist(kind) {
   const st = view.state;
   const items = st.items || [];
   const n = (st.selected || []).length;
-  const converted = items.some((i) => ((st.fix || {})[i.itemId] || {}).ok || (engine.getResult(st.analysisId, i.itemId) || {}).ok);
+  const converted = items.some((i) => ((st.inserted || {})[i.itemId] || {}).ok || (engine.getResult(st.analysisId, i.itemId) || {}).ok);
   const bodyFail = st.status === 'failed' && ['empty_body', 'too_long', 'unsupported_page', 'no_editor', 'body_changed'].includes(st.error);
   const s = ['', '', '', '', ''];
   if (kind === 'analyzing') {
@@ -255,7 +259,7 @@ function drawScan() {
         }
         draw();
       };
-      const sub = [item.sentence ? `${item.sentence}번째 문장` : null, item.source === 'regex' ? '정규식' : '모델'].filter(Boolean).join(' · ');
+      const sub = [item.sentence ? `${item.sentence}번째 문장` : null, SOURCE[item.source]].filter(Boolean).join(' · ');
       const main = el('label', 'item-main', el('div', 'item-text', tag(item.type), item.text), el('div', 'item-sub', sub));
       const box = el('div', 'item', el('div', 'item-row', cb, main, arrow));
       if (open) {
@@ -269,6 +273,13 @@ function drawScan() {
       return box;
     })
   );
+
+  // 직접 추가: 분석 결과가 있을 때만. 탐지가 0건이어도 놓친 것을 더할 수 있게 목록과 따로 보여 준다
+  $('manual').hidden = !hasResult;
+  $('add-selection').disabled = view.busy || kind === 'changed';
+  $('manual-note').hidden = !view.manualNote;
+  $('manual-note').className = view.manualNote && view.manualNote.bad ? 'note bad' : 'note';
+  $('manual-note').textContent = view.manualNote ? view.manualNote.text : '';
 
   // 선택이 하나도 없거나 탐지 항목이 0개이거나 변환 도구가 준비되지 않았으면 변환 버튼을 끈다
   const n = selected.size;
@@ -306,7 +317,7 @@ function drawConvert() {
       const r = engine.getResult(st.analysisId, item.itemId);
       if (r && r.ok) {
         const img = el('img');
-        img.src = r.url;
+        img.src = r.dataUrl;
         img.alt = '난독화 이미지 미리보기';
         img.style.width = `${r.displayWidth}px`;
         img.style.height = `${r.displayHeight}px`;
@@ -319,7 +330,7 @@ function drawConvert() {
           else view.zoom.add(item.itemId);
           draw();
         };
-        const done = !!((st.fix || {})[item.itemId] || {}).ok;
+        const done = !!((st.inserted || {})[item.itemId] || {}).ok;
         const ins = el('button', 'primary', done ? '본문에 넣음' : '본문에 넣기');
         ins.disabled = done || view.busy;
         ins.onclick = () => onInsertClick([item.itemId]);
@@ -335,7 +346,7 @@ function drawConvert() {
       }
       const cn = view.notes.get(item.itemId);
       if (cn) box.append(el('div', cn.bad ? 'note bad' : 'note', cn.text));
-      const fx = fixText((st.fix || {})[item.itemId]);
+      const fx = insertNote((st.inserted || {})[item.itemId]);
       if (fx) box.append(el('div', fx.bad ? 'note bad' : 'note', fx.text));
       return box;
     })
@@ -352,7 +363,7 @@ function pendingInsert() {
   const st = view.state;
   return (st.items || [])
     .filter((i) => (st.selected || []).includes(i.itemId))
-    .filter((i) => (engine.getResult(st.analysisId, i.itemId) || {}).ok && !((st.fix || {})[i.itemId] || {}).ok)
+    .filter((i) => (engine.getResult(st.analysisId, i.itemId) || {}).ok && !((st.inserted || {})[i.itemId] || {}).ok)
     .map((i) => i.itemId);
 }
 
@@ -371,7 +382,7 @@ function draw() {
   $('notice').hidden = !view.busy;
   $('notice').textContent = view.busy ? '변환하고 넣는 동안에는 본문을 고치지 마세요.' : '';
 
-  const g = view.state.saveGuard || view.support.saveGuard;
+  const g = view.support.saveGuard;
   $('guard').textContent = g && g.used ? `저장 보정: ${g.connected ? '연결됨' : '연결 안 됨'}` : '';
 
   drawScan();
@@ -381,6 +392,7 @@ function draw() {
 async function onAnalyzeClick() {
   if (view.tabId == null) return;
   view.tab = 'scan';
+  view.manualNote = null;
   view.state = { ...view.state, status: 'analyzing' };
   draw();
   await engine.analyze(view.tabId);
@@ -400,6 +412,24 @@ function setSelected(ids) {
   engine.select(view.tabId, ids);
 }
 
+// 작성창에서 드래그한 글자를 항목으로 더한다. 바뀐 목록은 서비스 워커가 TAB_STATE로도 보내 준다
+async function onAddSelectionClick() {
+  if (view.tabId == null) return;
+  const r = (await engine.addSelection(view.tabId)) || {};
+  if (r.ok) {
+    let text = `${r.added}곳을 추가하고 선택했습니다.`;
+    if (r.added > 1) text += ` (같은 글자 ${r.added - 1}곳 포함)`;
+    if (r.removed) text += ` 겹친 항목 ${r.removed}개는 넓힌 범위로 바꿨습니다.`;
+    if (r.limited === 'single') text += ' 한 글자는 다른 단어에도 들어 있어, 선택한 곳만 추가했습니다.';
+    if (r.limited === 'many') text += ` 같은 글자가 ${r.found}곳이라 선택한 곳만 추가했습니다.`;
+    view.manualNote = { text };
+  } else {
+    view.manualNote = { text: reasonToText(r.reason || 'page_lost'), bad: true };
+  }
+  view.state = (await engine.getState(view.tabId)) || view.state;
+  draw();
+}
+
 // ids가 없으면 선택된 항목 전부. 실패한 항목은 선택 상태를 그대로 두므로 다시 누를 수 있다
 async function onConvertClick(ids) {
   const st = view.state;
@@ -416,7 +446,7 @@ async function onConvertClick(ids) {
 // 선택한 항목을 본문에 넣는다. 결과는 콘텐츠 스크립트가 서비스 워커에 남기고 패널로 상태가 온다
 async function onInsertClick(ids) {
   const st = view.state;
-  const target = ids.filter((id) => !((st.fix || {})[id] || {}).ok);
+  const target = ids.filter((id) => !((st.inserted || {})[id] || {}).ok);
   if (!target.length) return;
   view.busy = true;
   draw();
@@ -434,6 +464,7 @@ $('analyze').onclick = onAnalyzeClick;
 $('convert').onclick = () => onConvertClick();
 $('select-all').onclick = () => setSelected((view.state.items || []).map((i) => i.itemId));
 $('select-none').onclick = () => setSelected([]);
+$('add-selection').onclick = onAddSelectionClick;
 $('insert-all').onclick = () => onInsertClick(pendingInsert());
 $('tab-scan-btn').onclick = () => {
   view.tab = 'scan';
@@ -460,6 +491,7 @@ engine.on('state', (tabId, state, kind) => {
     view.notes.clear();
     view.open.clear();
     view.zoom.clear();
+    view.manualNote = null;
   }
   draw();
 });

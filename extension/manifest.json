@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "개인정보 보호 글쓰기 도우미",
-  "version": "0.7.0",
-  "description": "블로그 글의 개인정보를 게시 전에 찾아 난독화 이미지로 바꿔 줍니다.",
+  "version": "1.0.0",
+  "description": "글쓰기 화면에서 개인정보를 게시 전에 찾아 난독화 이미지로 바꿔 줍니다.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr42xZz3POdKlkXVLH0oPM67HAaODQmW6f+twQ8Huh1qtnCTI7WOGwdKS5Kl2X0KuWUeO6aKpihTw/oBb7qjH1bwkXShm/nQGVco1mTHjD4BSvjIDSJ1EoLTN6K84FxqzKcxB+n0ZTAbMZQFOwQf8L03V6cYohtLxpXWj9GErg/TOEuWa3YFMIiJ1gkDGnme80FE41srImEWMKtWHt4As3NpOBkbwE9DYl0KTxRbU8Ww7+3nFhOlYwwYCfvF/xsBC6eZdywMa+v/AvjYx+Yrw/pijUr8dSJvh7T/to9M3utqdCUYzo9viB6l7i9qy1pQgkV/mRhwFz6nanxIYAb16ZQIDAQAB",
   "minimum_chrome_version": "114",
   "permissions": [

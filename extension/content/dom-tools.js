@@ -4,13 +4,7 @@
   'use strict';
   const PG = (self.PG = self.PG || {});
 
-  const FIXED_ALT = '가려진 정보'; // 넣은 이미지의 표시 (저장 보정 모듈이 이 alt로 찾는다. word-replace.js의 ALT와 같다)
   const BLOCK = 'p,div,li,h1,h2,h3,h4,h5,h6,figure,blockquote,td,th';
-  const TEXT_BLOCK = 'p,li,h1,h2,h3,h4,h5,h6,blockquote,td';
-
-  const norm = (s) => s.replace(/[​﻿]/g, '').replace(/ /g, ' ');
-  const same = (a, b) => norm(a).trim() === norm(b).trim();
-  const blank = (s) => norm(s).trim() === '';
 
   // 최상위 contenteditable 요소와, 같은 출처 iframe 중 본문이 편집 가능한 것을 모은다
   function editableAreas(doc) {
@@ -55,11 +49,6 @@
     return null;
   }
 
-  function nodeAt(map, off) {
-    const l = locate(map, off, false) || locate(map, off, true);
-    return l ? l.node : null;
-  }
-
   // 본문 위치 구간을 작성창의 Range로 바꾼다. 문단 사이 줄바꿈 자리는 건너뛴다
   function toRange(map, start, end) {
     let s = start;
@@ -79,5 +68,17 @@
     return r.collapsed ? null : r;
   }
 
-  PG.dom = { FIXED_ALT, BLOCK, TEXT_BLOCK, editableAreas, walkText, closestBlock, nodeAt, toRange };
+  // Range를 본문 위치 구간 [start, end]로 바꾼다 (toRange의 반대). 걸친 글자 노드가 없으면 null
+  function fromRange(map, r) {
+    let start = -1;
+    let end = -1;
+    for (const s of map.segs) {
+      if (!r.intersectsNode(s.node)) continue;
+      if (start < 0) start = s.start + (s.node === r.startContainer ? r.startOffset : 0);
+      end = s.start + (s.node === r.endContainer ? r.endOffset : s.node.data.length);
+    }
+    return start < 0 ? null : [start, end];
+  }
+
+  PG.dom = { BLOCK, editableAreas, walkText, closestBlock, toRange, fromRange };
 })();

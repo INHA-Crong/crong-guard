@@ -53,6 +53,7 @@ main { padding: 12px 12px 0; }
 .item-text { font-weight: 600; word-break: break-all; }
 .item-sub { color: var(--muted); font-size: 12px; }
 .expand { padding: 0 6px; border: 0; background: none; color: var(--muted); }
+#add-selection { margin-top: 8px; }
 .detail { margin: 6px 0 0 24px; padding: 6px 8px; background: #f6f7fa; border-radius: 6px; font-size: 12px; word-break: break-all; }
 .detail mark { background: rgba(255, 200, 0, .45); padding: 0 1px; }
 .tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 9px; margin-right: 6px; color: #fff; background: #6a7282; vertical-align: 1px; }

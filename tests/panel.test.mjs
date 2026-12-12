@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 let chromium;
 try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require('/usr/lib/node_modules/playwright')); }
 const EXT = new URL('../extension', import.meta.url).pathname;
-const OUT = process.env.PG_SHOT_DIR || '/tmp/claude-0/shot';
+const OUT = process.env.PG_SHOT_DIR || path.join(os.tmpdir(), 'crong-guard-shot');
 fs.mkdirSync(OUT, { recursive: true });
 const types = { '.js': 'text/javascript', '.json': 'application/json', '.ttf': 'font/ttf', '.html': 'text/html', '.css': 'text/css' };
 const srv = http.createServer((q, s) => {
@@ -27,7 +28,7 @@ try {
       { itemId: 'it-0', type: '성명', text: '홍길동' },
       { itemId: 'it-1', type: '전화번호', text: '010-1234-5678' },
     ];
-    window.__state = { status: 'done', analysisId: 'a1', snapshotId: 's1', platform: 'tistory', items, selected: [], fix: {}, warnings: [], partial: false, bodyChanged: false, saveGuard: { used: true, connected: true } };
+    window.__state = { status: 'done', analysisId: 'a1', snapshotId: 's1', platform: 'tistory', items, selected: [], inserted: {}, warnings: [], partial: false, bodyChanged: false };
     window.__tabMsgs = [];
     window.chrome = {
       storage: { session: { get: async () => ({}), set: async () => {} } },
@@ -49,7 +50,7 @@ try {
           if (m.type === 'INSERT') {
             window.__insert = m.items;
             // 콘텐츠 스크립트가 서비스 워커에 남기는 결과와 같은 모양
-            for (const p of m.items) window.__state.fix[p.itemId] = { itemId: p.itemId, ok: true, reason: '', heightDiff: 1, saveCheck: '1/1' };
+            for (const p of m.items) window.__state.inserted[p.itemId] = { itemId: p.itemId, ok: true, reason: '', heightDiff: 1, saveCheck: '1/1' };
             return m.items.map((p) => ({ itemId: p.itemId, ok: true, reason: '' }));
           }
           return null;

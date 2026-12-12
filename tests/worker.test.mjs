@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 let chromium;
 try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require('/usr/lib/node_modules/playwright')); }
 const EXT = new URL('../extension', import.meta.url).pathname;
-const OUT = process.env.PG_SHOT_DIR || '/tmp/claude-0/shot';
+const OUT = process.env.PG_SHOT_DIR || path.join(os.tmpdir(), 'crong-guard-shot');
 fs.mkdirSync(OUT, { recursive: true });
 const types = { '.js': 'text/javascript', '.json': 'application/json', '.ttf': 'font/ttf', '.html': 'text/html' };
 const srv = http.createServer((q, s) => {
@@ -34,20 +35,20 @@ const res = await pg.evaluate(async ({ style }) => {
     w.postMessage({ type: 'RENDER', reqId, text: t, style, scale: 2 });
     const m = await p; if (m.png) { m.url = await toUrl(m.png); delete m.png; } out.r[t.slice(0, 6) || '(빈)'] = m;
   }
-  // 같은 입력은 같은 그림
-  const again = wait((m) => m.type === 'RENDERED' && m.reqId === 99); w.postMessage({ type: 'RENDER', reqId: 99, text: '홍길동', style, scale: 2 });
-  out.again = (await again).alphaPrint;
+  // 같은 입력을 다시 그린다: 한글은 매번 다른 그림, 숫자·영문·기호는 같은 그림
+  const redraw = async (reqId, text) => { const p = wait((m) => m.type === 'RENDERED' && m.reqId === reqId); w.postMessage({ type: 'RENDER', reqId, text, style, scale: 2 }); return toUrl((await p).png); };
+  out.again = { hangul: await redraw(99, '홍길동'), digit: await redraw(100, '010-1234-5678') };
   return out;
 }, { style });
 assert.deepEqual(res.ready, { type: 'READY', ok: true }, JSON.stringify(res.ready)); console.log('1 INIT/READY OK');
 for (const t of ['홍길동', '010-1234-5678', 'abc123']) {
   const m = res.r[t.slice(0, 6)]; assert.ok(m && m.ok, `${t} ${JSON.stringify(m)}`);
-  assert.ok(m.width > 0 && m.height > 0 && m.displayHeight <= style.lineHeight && m.baselineDepth >= 0 && Array.isArray(m.fonts));
+  assert.ok(m.displayWidth > 0 && m.displayHeight > 0 && m.displayHeight <= style.lineHeight && m.baselineDepth >= 0);
   assert.ok(!JSON.stringify({ ...m, url: 0 }).includes(t), '응답에 원문이 없어야 함');
   fs.writeFileSync(`${OUT}/obf_${t.slice(0, 3).replace(/\W/g, '_')}.png`, Buffer.from(m.url.split(',')[1], 'base64'));
 }
 console.log('2 렌더 성공(한글/숫자/영문), 높이 ≤ 줄 높이 OK', res.r['홍길동'].displayWidth, 'x', res.r['홍길동'].displayHeight);
 assert.equal(res.r['꽑'].ok, false); assert.equal(res.r['꽑'].error, 'unsupported_char');
 assert.equal(res.r['(빈)'].error, 'invalid_text'); assert.equal(res.r['xxxxxx'].error, 'invalid_text'); console.log('3 실패 사유 코드 OK');
-assert.equal(res.again, res.r['홍길동'].alphaPrint); console.log('4 같은 입력 같은 그림 OK');
+assert.notEqual(res.again.hangul, res.r['홍길동'].url); assert.equal(res.again.digit, res.r['010-12'].url); console.log('4 같은 입력: 한글은 다른 그림, 숫자는 같은 그림 OK');
 await br.close(); srv.close(); console.log('ALL WORKER TESTS PASSED');

@@ -3,16 +3,15 @@
 // 원문은 이 워커 밖(서버, 로그)으로 나가지 않는다.
 importScripts('lib/opentype.min.js');
 
-const VERSION = 'proto-2';
-// 종류별 설정 (설계서 3.3.4를 실험(experiments/)으로 고친 값). 값을 바꾸면 차단 시험을 다시 한다
+// 종류별 설정 (설계서 3.3.4를 OCR 차단 실험으로 고친 값). 값을 바꾸면 차단 시험을 다시 한다
 // rot: 회전 ±도, shear: 기울임 ±(가로 기울기 비율)
 // wave: 'post'(후처리) 또는 'draw'(그리는 단계), strength: 왜곡 강도 (그리는 단계는 5 이하. 넘으면 사인파가 접힘)
 // size: 글자 크기 비율. 기준 글자(가, x, 0)의 잉크 높이를 NanumGothic과 같게 맞춘 값으로, 실험과 같은 조건이다
 const CLASSES = {
-  hangul: { name: 'EastSeaDokdo', family: 'PG-Hangul', file: 'fonts/EastSeaDokdo-Regular.ttf', rot: 12, shear: 0.2, wave: 'post', strength: 2, size: 1.844, test: '가' },
-  latin: { name: 'PatrickHand', family: 'PG-Latin', file: 'fonts/PatrickHand-Regular.ttf', rot: 0, shear: 0, wave: 'draw', strength: 3, size: 1.1535, test: 'A' },
-  digit: { name: 'ShortStack', family: 'PG-Digit', file: 'fonts/ShortStack-Regular.ttf', rot: 0, shear: 0, wave: 'post', strength: 3, size: 1.1268, test: '1' },
-  symbol: { name: 'ShortStack', family: 'PG-Digit', file: 'fonts/ShortStack-Regular.ttf', rot: 0, shear: 0, wave: 'post', strength: 3, size: 1.1268, test: '@' },
+  hangul: { family: 'PG-Hangul', file: 'fonts/EastSeaDokdo-Regular.ttf', rot: 12, shear: 0.2, wave: 'post', strength: 2, size: 1.844, test: '가' },
+  latin: { family: 'PG-Latin', file: 'fonts/PatrickHand-Regular.ttf', rot: 0, shear: 0, wave: 'draw', strength: 3, size: 1.1535, test: 'A' },
+  digit: { family: 'PG-Digit', file: 'fonts/ShortStack-Regular.ttf', rot: 0, shear: 0, wave: 'post', strength: 3, size: 1.1268, test: '1' },
+  symbol: { family: 'PG-Digit', file: 'fonts/ShortStack-Regular.ttf', rot: 0, shear: 0, wave: 'post', strength: 3, size: 1.1268, test: '@' },
 };
 const WAVE_BASE_PX = 17; // wave 단위 u = 그리는 글자 크기 / 17 (본문 17px, 배율 1이면 u = 1)
 const SPACE = 0.3; // 공백 폭 (글자 크기 비율)
@@ -81,10 +80,10 @@ function classify(ch) {
   return 'symbol';
 }
 
-// 같은 입력은 같은 이미지가 되도록 입력 해시를 씨앗으로 쓰는 난수 (mulberry32). wave는 난수를 쓰지 않는다
-async function seedFrom(text, size, scale) {
-  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${VERSION}|${text}|${size}|${scale}`)));
-  let a = ((d[0] << 24) | (d[1] << 16) | (d[2] << 8) | d[3]) >>> 0;
+// 그릴 때마다 새 씨앗을 쓰는 난수 (mulberry32). 같은 정보가 파일 해시로 묶이지 않도록 같은 입력도 매번 다른 그림이 된다.
+// 난수는 회전·기울임에만 쓰이는데 이 값이 0이 아닌 것은 한글뿐이라, 숫자·영문·기호는 늘 같은 그림이다. wave는 난수를 쓰지 않는다
+function makeRand() {
+  let a = crypto.getRandomValues(new Uint32Array(1))[0];
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
     let t = a;
@@ -136,7 +135,6 @@ function planGlyphs(chars, style, s, rand) {
       rot: ((rand() * 2 - 1) * k.rot * Math.PI) / 180,
       sh: (rand() * 2 - 1) * k.shear,
     };
-    rand(); // 예전 세로 흔들림(지금은 없음) 자리. 같은 입력에서 같은 그림이 나오도록 난수 순서를 지킨다
     const e = extents(t, g.adv, g.rot, g.sh);
     // 위아래 wave 여백(1.1·A)과 가장자리 1px을 뺀 높이를 변형된 글자 상자가 넘을 때만 줄이고,
     // 넘지 않으면 크기는 그대로 두고 그 범위 안으로 세로 위치만 옮긴다
@@ -162,7 +160,7 @@ function planGlyphs(chars, style, s, rand) {
     if (!layers.has(key)) layers.set(key, { wave: g.k.wave, A: g.A, glyphs: [] });
     layers.get(key).glyphs.push(g);
   }
-  return { W, H, base, u, px, color: style.color, glyphs, layers: [...layers.values()] };
+  return { W, H, base, u, px, color: style.color, layers: [...layers.values()] };
 }
 
 // 레이어별로 그려 투명 캔버스 하나에 합성한다
@@ -324,13 +322,6 @@ function tracePath(ctx, cmds, xf, inv) {
   }
 }
 
-async function alphaPrint(rgba) {
-  const a = new Uint8Array(rgba.length / 4);
-  for (let i = 0; i < a.length; i++) a[i] = rgba[i * 4 + 3];
-  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', a));
-  return Array.from(h, (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 // 그리기 1~7단계 (설계서 3.3.2)
 async function render({ text, style, scale: s }) {
   if (!text || text.length > 64 || /[\u0000-\u001f]/.test(text)) throw new Error('invalid_text');
@@ -341,7 +332,7 @@ async function render({ text, style, scale: s }) {
   }
   if (chars.every((ch) => classify(ch) === 'space')) throw new Error('self_check_failed'); // 칠할 글자가 없음
 
-  const plan = planGlyphs(chars, style, s, await seedFrom(text, style.fontSize, s));
+  const plan = planGlyphs(chars, style, s, makeRand());
   const { canvas, data } = drawPng(plan);
   let ink = false;
   for (let i = 3; i < data.length; i += 4) if (data[i]) { ink = true; break; }
@@ -351,14 +342,9 @@ async function render({ text, style, scale: s }) {
   return {
     ok: true,
     png: await canvas.convertToBlob({ type: 'image/png' }),
-    width: W,
-    height: H,
     displayWidth: W / s,
     displayHeight: H / s,
     baselineDepth: (H - base) / s,
-    scale: s,
-    fonts: [...new Set(plan.glyphs.map((g) => g.k.name))],
-    alphaPrint: await alphaPrint(data),
     warnings: W / s > style.maxWidth ? ['too_wide'] : [],
   };
 }

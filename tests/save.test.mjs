@@ -1,4 +1,4 @@
-// 저장 보정 (팀원 v0.6.5 tinymce-guard.js). 가짜 TinyMCE로 이벤트 순서와 "문단 안 이미지를 문단 밖으로 빼는" 직렬화를 흉내 낸다.
+// 저장 보정 (tinymce-guard.js). 가짜 TinyMCE로 이벤트 순서와 "문단 안 이미지를 문단 밖으로 빼는" 직렬화를 흉내 낸다.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { JSDOM } from 'jsdom';
@@ -79,9 +79,22 @@ assert.equal(ed.getBody().querySelector('p').querySelectorAll('img').length, 2, 
 console.log('3 저장 시 한 문단 유지 OK');
 assert.equal(ed.getContent(), html); assert.equal(ed.getContent(), html); console.log('4 반복 저장 OK');
 
+// 4b. 넣은 직후 알림(pg:inserted): 되돌리기 기록, 수정됨 표시, change, 숨은 입력칸 갱신을 부른다
+{
+  const calls = [];
+  ed.undoManager = { add: () => calls.push('undo') };
+  ed.setDirty = (v) => calls.push('dirty:' + v);
+  ed.nodeChanged = () => calls.push('node');
+  ed.save = () => calls.push('save');
+  ed.on('change', () => calls.push('change'));
+  w.document.dispatchEvent(new w.CustomEvent('pg:inserted'));
+  assert.deepEqual(calls, ['undo', 'dirty:true', 'change', 'node', 'save']);
+  assert.equal(root.dataset.pgInsertSync, '1');
+  console.log('4b 넣은 직후 에디터에 알림 OK');
+}
+
 w.document.dispatchEvent(new w.CustomEvent('pg:check'));
 assert.equal(root.dataset.pgSaveCheck, '2/2'); console.log('5 pg:check =', root.dataset.pgSaveCheck);
-assert.equal(root.dataset.pgLastGet, '2/2');
 
 ed.setContent(html);
 assert.equal(ed.getBody().querySelector('p').querySelectorAll('img').length, 2); assert.ok(!ed.getBody().innerHTML.includes('PGIMG'));
@@ -126,8 +139,4 @@ await w.fetch('/api/x', { method: 'POST', body: plain }); assert.equal(fetched.a
 const other = `<p>다른 글</p><p>${IMG()}</p>`;
 await w.fetch('/manage/post.json', { method: 'POST', body: JSON.stringify({ content: other }) });
 assert.equal(JSON.parse(fetched.at(-1).init.body).content, other); console.log('9e 이미지 수가 다르면 손대지 않음 OK');
-
-// 기록은 개수와 경로만 (본문 없음)
-const trace = w.localStorage.getItem('pg-save-trace');
-assert.ok(trace && trace.includes('send') && !trace.includes('저는') && !trace.includes('secret')); console.log('10 기록(개수·경로만) OK:', trace.slice(0, 80));
 console.log('ALL SAVE-GUARD TESTS PASSED');

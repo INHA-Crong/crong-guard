@@ -83,9 +83,9 @@ const demoHtml = fs.readFileSync(new URL('../mock-server/demo.html', import.meta
   }
   assert.equal(imgs[0].previousSibling.data, '저는 ');
   // 결과를 서비스 워커에 남긴다 (원문 없음)
-  const fixes = sent.filter((m) => m.type === 'FIX_RESULT').map((m) => m.result);
-  assert.deepEqual(fixes.map((f) => f.itemId), ['it-0', 'it-1']); assert.ok(fixes.every((f) => f.ok));
-  assert.ok(!JSON.stringify(fixes).includes('홍길동') && !JSON.stringify(fixes).includes('010-'), '결과에 원문 없음');
+  const results = sent.filter((m) => m.type === 'INSERT_RESULT').map((m) => m.result);
+  assert.deepEqual(results.map((f) => f.itemId), ['it-0', 'it-1']); assert.ok(results.every((f) => f.ok));
+  assert.ok(!JSON.stringify(results).includes('홍길동') && !JSON.stringify(results).includes('010-'), '결과에 원문 없음');
   // 넣은 단어는 칠하기에서 빠지고, 넣은 것을 본문 변경으로 알리지 않는다
   assert.deepEqual(painted('pg-chosen'), []); assert.deepEqual(painted('pg-found'), ['abc123@example.com']);
   await sleep(700);
@@ -124,8 +124,81 @@ const demoHtml = fs.readFileSync(new URL('../mock-server/demo.html', import.meta
   assert.equal(out[2].ok, false); assert.equal(out[2].reason, 'changed', '모르는 항목은 넣지 않음');
   assert.ok(p.textContent.includes('홍길순'), '바뀐 단어는 건드리지 않음');
   assert.equal(p.querySelectorAll('img').length, 1);
-  assert.equal(sent.filter((m) => m.type === 'FIX_RESULT').length, 3, '실패도 결과로 남김');
+  assert.equal(sent.filter((m) => m.type === 'INSERT_RESULT').length, 3, '실패도 결과로 남김');
   console.log('1b 바뀐 단어는 넣지 않음(changed) OK');
+}
+
+// 1c. 직접 추가: 드래그한 글자와 본문의 같은 글자를 항목으로 더하고 고른 상태로 칠한다
+{
+  const { send, sendAsync, doc, painted } = boot(demoHtml, 'http://localhost:8000/demo');
+  assert.equal(send({ type: 'ADD_SELECTION' }).reason, 'no_result', '분석 전에는 받지 않음');
+  const col = send({ type: 'COLLECT' });
+  const name = col.text.indexOf('홍길동'), tel = col.text.indexOf('010-1234-5678');
+  send({ type: 'SET_RESULT', snapshotId: col.snapshotId, items: [
+    { itemId: 'it-0', type: '성명', text: '홍길', start: name, end: name + 2 }, // 모델이 이름 일부만 잡은 경우
+    { itemId: 'it-1', type: '전화번호', text: '010-1234-5678', start: tel, end: tel + 13 },
+  ] });
+  const ps = doc.querySelectorAll('#editor p');
+  const drag = (p, word, extra = 0) => {
+    const t = p.firstChild; const i = t.data.indexOf(word);
+    const r = doc.createRange(); r.setStart(t, i); r.setEnd(t, i + word.length + extra);
+    const s = doc.getSelection(); s.removeAllRanges(); s.addRange(r);
+  };
+  assert.equal(send({ type: 'ADD_SELECTION' }).reason, 'no_selection');
+
+  // 뒤 공백까지 잡혀도 뺀다. 같은 글자(첫 문단의 '바다')도 함께 더한다
+  drag(ps[3], '바다', 1);
+  let r = send({ type: 'ADD_SELECTION' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.items.map((i) => [i.itemId, i.text, i.source]), [['mk-1', '바다', 'manual'], ['mk-2', '바다', 'manual']]);
+  assert.deepEqual(r.removed, []); assert.equal(r.snapshotId, col.snapshotId);
+  assert.deepEqual(painted('pg-chosen'), ['바다', '바다']);
+  console.log('1c-1 드래그한 글자와 같은 글자 추가 OK');
+
+  // 일부만 잡힌 항목을 감싸면 그 항목을 대신한다. 기존 항목 안이면 overlap, 그대로 같은 자리뿐이면 already
+  drag(ps[1], '홍길동');
+  r = send({ type: 'ADD_SELECTION' });
+  assert.deepEqual(r.removed, ['it-0']); assert.deepEqual(r.items.map((i) => i.text), ['홍길동']);
+  drag(ps[1], '길동'); assert.equal(send({ type: 'ADD_SELECTION' }).reason, 'overlap');
+  drag(ps[1], '010-1234-5678'); assert.equal(send({ type: 'ADD_SELECTION' }).reason, 'already');
+  console.log('1c-2 겹친 항목 처리 OK');
+
+  // 문단을 넘으면 받지 않는다. 직접 추가한 항목도 같은 방법으로 넣는다. 사용자가 본문을 고친 뒤에는 받지 않는다
+  { const s = doc.getSelection(); const rg = doc.createRange(); rg.setStart(ps[2].firstChild, 5); rg.setEnd(ps[3].firstChild, 3); s.removeAllRanges(); s.addRange(rg); }
+  assert.equal(send({ type: 'ADD_SELECTION' }).reason, 'bad_selection');
+  const out = await sendAsync({ type: 'INSERT', items: [IMG('mk-1')] });
+  assert.equal(out[0].ok, true); assert.ok(!ps[0].textContent.includes('바다'));
+  ps[3].firstChild.data = ps[3].firstChild.data.replace('숙소는', '숙박은'); // 사용자가 직접 고침
+  drag(ps[3], '호텔');
+  assert.equal(send({ type: 'ADD_SELECTION' }).reason, 'body_edited');
+  console.log('1c-3 문단 넘김·넣기·본문 변경 OK');
+}
+
+// 1d. 직접 추가의 범위 제한: 한 글자는 드래그한 곳만, 같은 글자가 20곳을 넘어도 드래그한 곳만
+{
+  const many = '<p>' + '바다 '.repeat(21) + '</p>';
+  const html = `<body><div id="editor" contenteditable="true"><p>강민아는 민아와 민수를 만났다.</p>${many}<p>${'노을 '.repeat(20)}</p></div></body>`;
+  const { send, doc } = boot(html, 'http://localhost:8000/demo');
+  const col = send({ type: 'COLLECT' });
+  send({ type: 'SET_RESULT', snapshotId: col.snapshotId, items: [] });
+  const ps = doc.querySelectorAll('#editor p');
+  const drag = (p, word, nth = 0) => {
+    const t = p.firstChild; let i = -1;
+    for (let k = 0; k <= nth; k++) i = t.data.indexOf(word, i + 1);
+    const r = doc.createRange(); r.setStart(t, i); r.setEnd(t, i + word.length);
+    const s = doc.getSelection(); s.removeAllRanges(); s.addRange(r);
+  };
+  drag(ps[0], '민');
+  let r = send({ type: 'ADD_SELECTION' });
+  assert.equal(r.ok, true); assert.equal(r.items.length, 1, '한 글자는 드래그한 곳만'); assert.equal(r.limited, 'single');
+  console.log('1d-1 한 글자는 드래그한 곳만 OK');
+  drag(ps[1], '바다');
+  r = send({ type: 'ADD_SELECTION' });
+  assert.equal(r.ok, true); assert.equal(r.items.length, 1, '21곳이면 드래그한 곳만'); assert.equal(r.limited, 'many'); assert.equal(r.found, 21);
+  drag(ps[2], '노을');
+  r = send({ type: 'ADD_SELECTION' });
+  assert.equal(r.items.length, 20, '정확히 20곳은 모두 추가'); assert.equal(r.limited, undefined);
+  console.log('1d-2 같은 글자 20곳 넘으면 드래그한 곳만 OK');
 }
 
 // ================= 2. 티스토리 어댑터 =================

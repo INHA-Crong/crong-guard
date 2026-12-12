@@ -14,8 +14,9 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     ANALYZE_REQUEST: () => onAnalyzeRequest(m.tabId),
     GET_STATE: () => onGetState(m.tabId),
     SELECT_SET: () => onSelectSet(m.tabId, m.itemIds),
+    ADD_SELECTION_REQUEST: () => onAddSelection(m.tabId),
     BODY_CHANGED: () => onBodyChanged(sender.tab && sender.tab.id, m.snapshotId),
-    FIX_RESULT: () => onFixResult(sender.tab && sender.tab.id, m.result),
+    INSERT_RESULT: () => onInsertResult(sender.tab && sender.tab.id, m.result),
   };
   const h = handlers[m.type];
   if (!h) return false; // 다른 구성 요소가 받을 메시지
@@ -48,6 +49,33 @@ async function onSelectSet(tabId, itemIds) {
   return { ok: true };
 }
 
+// 직접 추가: 콘텐츠 코어가 드래그한 글자와 같은 글자를 항목으로 만들어 칠하면, 목록 끝에 붙이고 고른 상태로 둔다.
+// 새 항목이 감싼 기존 항목은 목록과 선택에서 뺀다
+async function onAddSelection(tabId) {
+  const st = await tabStore.get(tabId);
+  if (!st || st.status !== 'done') return { ok: false, reason: 'no_result' };
+  let r;
+  try {
+    r = await chrome.tabs.sendMessage(tabId, { type: 'ADD_SELECTION' });
+  } catch {
+    return { ok: false, reason: 'page_lost' };
+  }
+  if (!r || !r.ok) return { ok: false, reason: (r && r.reason) || 'page_lost' };
+  const keep = (id) => !r.removed.includes(id);
+  let applied = false;
+  await tabStore.update(tabId, (cur) => {
+    if (cur.status !== 'done' || cur.snapshotId !== r.snapshotId) return null;
+    applied = true;
+    return {
+      items: (cur.items || []).filter((i) => keep(i.itemId)).concat(r.items),
+      selected: (cur.selected || []).filter(keep).concat(r.items.map((i) => i.itemId)),
+    };
+  });
+  if (!applied) return { ok: false, reason: 'body_changed' };
+  await pushState(tabId, 'state');
+  return { ok: true, added: r.items.length, removed: r.removed.length, ...(r.limited ? { limited: r.limited, found: r.found } : {}) };
+}
+
 async function onBodyChanged(tabId, snapshotId) {
   if (tabId == null) return;
   let changed = false;
@@ -59,11 +87,11 @@ async function onBodyChanged(tabId, snapshotId) {
   if (changed) await pushState(tabId, 'body');
 }
 
-// 보정 결과: 항목별 마지막 결과만 보관한다. 결과에는 원문이 없다
-async function onFixResult(tabId, result) {
+// 본문에 넣기 결과: 항목별 마지막 결과만 보관한다. 결과에는 원문이 없다
+async function onInsertResult(tabId, result) {
   if (tabId == null || !result || typeof result.itemId !== 'string') return;
-  await tabStore.update(tabId, (cur) => ({ fix: { ...(cur.fix || {}), [result.itemId]: result } }));
-  await pushState(tabId, 'fix');
+  await tabStore.update(tabId, (cur) => ({ inserted: { ...(cur.inserted || {}), [result.itemId]: result } }));
+  await pushState(tabId, 'insert');
 }
 
 // 새로고침이나 다른 페이지로 이동하면 그 탭의 상태를 지운다. 새 페이지의 공통 코어는 처음 상태이기 때문이다

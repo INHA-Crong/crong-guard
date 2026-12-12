@@ -1,6 +1,5 @@
-// 하이라이트·자동 삽입 모듈 (엔진): 탐지한 단어 자리(Range)를 본문에 칠하고, 그 자리를 난독화 그림으로 바로 바꾼다.
-// DOM만 쓰고 chrome.* API는 쓰지 않는다. 다른 확장의 콘텐츠 스크립트에도 그대로 붙일 수 있다 (README 7장).
-// 공통 코어(core.js)가 이 모듈을 쓴다.
+// 하이라이트·자동 삽입 모듈: 탐지한 단어 자리(Range)를 본문에 칠하고, 그 자리를 난독화 그림으로 바로 바꾼다.
+// DOM만 쓰고 chrome.* API는 쓰지 않는다. 공통 코어(core.js)가 이 모듈을 쓴다.
 globalThis.PGWordReplace = (() => {
   const ALT = '가려진 정보'; // 우리 그림 표시. 저장 보정 모듈(tinymce-guard.js)이 이 alt로 찾는다
   const TEXT_BLOCK = 'p,li,h1,h2,h3,h4,h5,h6,blockquote,td';
@@ -8,22 +7,6 @@ globalThis.PGWordReplace = (() => {
   const HL_STYLE =
     '::highlight(pg-found) { background-color: rgba(255, 214, 0, 0.35); }' +
     '::highlight(pg-chosen) { background-color: rgba(255, 140, 0, 0.55); }';
-
-  // 본문 문자열의 [start, end)를 에디터의 Range로 바꾼다. 그 자리 글자가 text와 다르면(그 사이 본문이 바뀜) null
-  // segs: 본문을 한 문자열로 펼 때 텍스트 노드마다 기록한 시작 위치 [{ node, start }] (문서 순서)
-  function toRange(doc, segs, it) {
-    const a = segs.findLast((s) => s.start <= it.start);
-    const b = segs.findLast((s) => s.start < it.end);
-    if (!a || !b || !a.node.isConnected || !b.node.isConnected) return null;
-    const r = doc.createRange();
-    try {
-      r.setStart(a.node, it.start - a.start);
-      r.setEnd(b.node, it.end - b.start);
-    } catch {
-      return null; // 글자가 줄어 위치가 노드 밖
-    }
-    return r.toString() === it.text ? r : null;
-  }
 
   // 하이라이트: found는 옅게, chosen은 진하게 칠한다 (CSS Custom Highlight API). 부를 때마다 통째로 바뀐다.
   // DOM을 바꾸지 않아 저장되는 글에는 남지 않는다. 칠했으면 true, 이 브라우저에서 안 되면 false
@@ -79,21 +62,8 @@ globalThis.PGWordReplace = (() => {
       const b = r.getBoundingClientRect();
       return { dTop: +(a.top - b.top).toFixed(1), dBottom: +(a.bottom - b.bottom).toFixed(1) };
     } catch {
-      return {}; // 측정은 보조 정보라서, 실패해도 넣기 결과를 막지 않는다 (우리 코드에서 고친 부분)
+      return {}; // 측정은 보조 정보라서, 실패해도 넣기 결과를 막지 않는다
     }
-  }
-
-  // 진단용: 에디터 루트에서 이미지까지의 태그 경로 (원문은 담기지 않는다)
-  function describe(img, editor) {
-    if (!img.isConnected) return '(삭제됨)';
-    const parts = [];
-    for (let n = img; n && n !== editor; n = n.parentElement) {
-      let s = n.tagName.toLowerCase();
-      if (n.classList.length) s += `.${n.classList[0]}`;
-      if (n.getAttribute('contenteditable') === 'false') s += '[ce=false]';
-      parts.unshift(s);
-    }
-    return parts.join(' > ');
   }
 
   const settle = (ms) => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, ms))));
@@ -102,10 +72,9 @@ globalThis.PGWordReplace = (() => {
   // entries: [{ range, text, dataUrl, displayWidth, displayHeight, baselineDepth }]
   //   text는 탐지한 원문. Range 자리 글자가 이것과 다르면 넣지 않는다 (changed)
   // opts.verifyMs: 넣은 뒤 에디터가 되돌렸는지 보기 전에 기다리는 시간 (기본 1500ms)
-  // 돌려주는 것: entries와 같은 순서로 { ok, reason, dTop, dBottom, structure, ms }
+  // 돌려주는 것: entries와 같은 순서로 { ok, reason, dTop, dBottom }
   //   reason: '' | 'changed'(그 자리 글자가 바뀌어 넣지 않음) | 'reverted'(넣었지만 에디터가 문단 밖으로 빼거나 되돌림)
   async function insert(doc, editor, entries, opts = {}) {
-    const t0 = performance.now();
     const out = [];
     const placed = [];
     for (let i = 0; i < entries.length; i++) {
@@ -134,12 +103,10 @@ globalThis.PGWordReplace = (() => {
         ok,
         reason: ok ? '' : 'reverted',
         ...offset(img),
-        structure: describe(img, editor),
-        ms: Math.round(performance.now() - t0),
       };
     }
     return out;
   }
 
-  return { ALT, toRange, highlight, insert };
+  return { highlight, insert };
 })();

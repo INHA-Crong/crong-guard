@@ -1,16 +1,15 @@
-// 저장 보정 모듈 (엔진): TinyMCE 에디터용. 페이지 문맥(MAIN world)에서 돈다. (v0.5까지 이름: tistory-main.js)
-// 지금은 티스토리 글쓰기 페이지에 넣는다 (manifest.json). 사이트 어댑터(platforms.js)의 saveGuard: 'tinymce'가 이 모듈이다.
+// 저장 보정 모듈: TinyMCE 에디터용. 페이지 문맥(MAIN world)에서 돈다.
+// 지금은 티스토리 글쓰기 페이지에 넣는다 (manifest.json). 사이트 어댑터(adapters/tistory.js)의 saveGuard: 'tinymce'가 이 모듈이다.
 // 티스토리 에디터(TinyMCE)는 내용을 HTML로 바꿀 때 문단 안의 이미지를 문단 밖으로 빼서 따로 <p>로 감싼다.
 // 그래서 저장할 때 우리 이미지(alt="가려진 정보")를 글자 표시로 바꿔 두었다가, HTML이 다 만들어진 뒤 되돌린다.
 // 저장된 글을 다시 열 때도 같은 방법을 거꾸로 쓴다. 원문은 읽어서 어디로 보내지 않는다.
 //
-// 막는 곳 (v0.6.5)
+// 막는 곳
 //  1. 불러오기: BeforeSetContent(맨 앞)에서 글자 표시로, SetContent(맨 뒤)에서 img로
 //  2. 저장(getContent): PreProcess(맨 앞)에서 글자 표시로, GetContent(맨 뒤, getContent의 마지막 단계)에서 img로.
 //     getContent 밖에서 직렬화할 때만 PostProcess(맨 뒤)에서 되돌린다
 //  3. 보내기: 저장 요청(fetch, XMLHttpRequest)의 본문에 우리 이미지가 '그림만 든 문단'으로 갈라져 있으면,
 //     에디터 화면에서의 위치(앞뒤에 글자가 있었는지)대로 다시 합친다. 에디터 밖 단계에서 갈라진 경우를 위한 마지막 방어
-//  4. 기록: 저장할 때마다 단계별로 우리 이미지가 몇 개 문장 안에 있었는지(개수만) 이 사이트의 localStorage에 남긴다
 // 순서(앞 단계 맨 앞, 뒷 단계 맨 뒤)는 저장·불러오기 직전과 페이지 조작 때마다 다시 지킨다 (티스토리가 자기 처리를 나중에 붙여도)
 (() => {
   const ALT = '가려진 정보';
@@ -64,17 +63,6 @@
     return `${inline}/${total}`;
   }
 
-  // 저장 기록: 발행하면 페이지가 바뀌므로, 나중에 다시 열어 볼 수 있게 이 사이트의 localStorage에 남긴다 (개수와 요청 경로만)
-  function trace(entry) {
-    try {
-      const list = JSON.parse(localStorage.getItem('pg-save-trace') || '[]');
-      list.push({ t: Date.now(), ...entry });
-      localStorage.setItem('pg-save-trace', JSON.stringify(list.slice(-8)));
-    } catch {
-      /* 저장소를 못 쓰면 기록만 빠진다 */
-    }
-  }
-
   // ---- 에디터 처리 (1, 2)
   const reorders = new Set();
 
@@ -107,18 +95,10 @@
       orderSave();
     };
     // getContent의 마지막 단계: 다른 처리가 모두 끝난 HTML에서 되돌린다
-    let lastCount = 0;
     const afterGet = (e) => {
       if (getting > 0) getting--;
       if (typeof e.content !== 'string' || e.content.indexOf(tokenMark) < 0) return;
       e.content = untoken(e.content);
-      const now = Date.now();
-      if (now - lastCount > 2000) {
-        lastCount = now; // getContent가 자주 불려도 세는 것은 2초에 한 번
-        const c = countInline(e.content);
-        setData('pgLastGet', c);
-        trace({ stage: 'get', inline: c });
-      }
     };
 
     // 불러오기
@@ -258,7 +238,7 @@
 
   const isTextBlock = (el) => !!el && el.matches && el.matches(TEXT_BLOCK) && !blank(el.textContent);
 
-  // HTML 하나를 고친다. 우리 이미지 수가 에디터 화면과 같을 때만 손댄다
+  // HTML 하나를 고친 결과를 돌려준다. 우리 이미지 수가 에디터 화면과 같을 때만 손댄다
   function repairHtml(html, ctx) {
     let out = html.indexOf(tokenMark) >= 0 ? untoken(html) : html; // 혹시 남은 글자 표시가 있으면 img로
     const d = new DOMParser().parseFromString(`<body>${out}</body>`, 'text/html');
@@ -289,7 +269,7 @@
       });
       if (fixed) out = d.body.innerHTML;
     }
-    return { html: out, fixed };
+    return out;
   }
 
   const mayCarry = (v) => typeof v === 'string' && (v.indexOf(ALT) >= 0 || v.indexOf(tokenMark) >= 0);
@@ -303,22 +283,20 @@
   const looksLikeForm = (v) => /^[\w.%\-[\]]+=[^<]*?(&|$)/.test(v.slice(0, 200));
 
   // 본문(문자열, URLSearchParams, FormData)에서 우리 이미지가 든 값만 고친다. 고칠 것이 없으면 원래 본문을 그대로 돌려준다
-  function repairBody(body, path) {
+  function repairBody(body) {
     if (body == null) return body;
     let ctx = null;
-    let before = '';
-    let after = '';
-    let fixed = 0;
+    let changed = false;
     const fix = (v) => {
-      if (v.indexOf('<') < 0) return v.indexOf(tokenMark) >= 0 ? v.replace(tokenRe, '') : v; // HTML이 아닌 값(요약 글 등)에 남은 표시는 지운다
-      if (!ctx) ctx = liveContexts();
-      const r = repairHtml(v, ctx);
-      if (v.indexOf(ALT) >= 0 || r.html.indexOf(ALT) >= 0) {
-        before = before || countInline(v);
-        after = countInline(r.html);
+      let out;
+      if (v.indexOf('<') < 0) {
+        out = v.replace(tokenRe, ''); // HTML이 아닌 값(요약 글 등)에 남은 표시는 지운다
+      } else {
+        if (!ctx) ctx = liveContexts();
+        out = repairHtml(v, ctx);
       }
-      if (r.html !== v) fixed += Math.max(r.fixed, 1);
-      return r.html;
+      if (out !== v) changed = true;
+      return out;
     };
     const fixParams = (src) => {
       const dst = new URLSearchParams();
@@ -338,45 +316,31 @@
           return mayCarry(o) ? fix(o) : o;
         };
         const obj = walk(JSON.parse(body));
-        if (fixed) out = JSON.stringify(obj);
+        if (changed) out = JSON.stringify(obj);
       } else if (looksLikeForm(body) && (mayCarry(body) || mayCarry(decodeForm(body)))) {
         const dst = fixParams(new URLSearchParams(body));
-        if (fixed) out = dst.toString();
+        if (changed) out = dst.toString();
       } else if (mayCarry(body)) {
         const r = fix(body);
-        if (fixed) out = r;
+        if (changed) out = r;
       }
     } else if (body instanceof URLSearchParams) {
       const dst = fixParams(body);
-      if (fixed) out = dst;
+      if (changed) out = dst;
     } else if (typeof FormData !== 'undefined' && body instanceof FormData) {
       const dst = new FormData();
       for (const [k, v] of body) dst.append(k, mayCarry(v) ? fix(v) : v);
-      if (fixed) out = dst;
+      if (changed) out = dst;
     }
-    if (before) trace({ stage: 'send', path, before, after, fixed });
     return out;
   }
 
-  const pathOf = (u) => {
-    try {
-      return new URL(String(u), location.href).pathname;
-    } catch {
-      return '?';
-    }
-  };
-
   try {
     const send = XMLHttpRequest.prototype.send;
-    const open = XMLHttpRequest.prototype.open;
-    XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-      this.__pgPath = pathOf(url);
-      return open.call(this, method, url, ...rest);
-    };
     XMLHttpRequest.prototype.send = function (body) {
       let b = body;
       try {
-        b = repairBody(body, this.__pgPath || '?');
+        b = repairBody(body);
       } catch {
         b = body; // 고치다 실패하면 원래 본문을 보낸다
       }
@@ -391,7 +355,7 @@
       window.fetch = function (input, init) {
         if (init && init.body != null) {
           try {
-            const b = repairBody(init.body, pathOf(typeof input === 'string' ? input : input && input.url));
+            const b = repairBody(init.body);
             if (b !== init.body) init = { ...init, body: b };
           } catch {
             /* 원래대로 보낸다 */
@@ -434,6 +398,30 @@
     setData('pgHook', eds.length ? `ok:${eds.length}:${t.majorVersion || '?'}.${t.minorVersion || '?'}` : 'no-editor');
     if (eds.length) setData('pgHookTiming', late ? 'late' : 'early');
   }
+
+  // 본문에 이미지를 넣은 직후(콘텐츠 스크립트가 알림): DOM을 직접 바꿨으므로 TinyMCE와 티스토리가 바뀐 것을 알도록 한다.
+  // 되돌리기 기록 추가, 수정됨 표시, change 알림, 숨은 입력칸 갱신. 티스토리가 이 신호로 자기 상태를 갱신하지 않으면 저장 때 옛 글이 나간다
+  document.addEventListener('pg:inserted', () => {
+    let n = 0;
+    for (const ed of editors()) {
+      const fire = typeof ed.dispatch === 'function' ? 'dispatch' : 'fire';
+      for (const step of [
+        () => ed.undoManager && ed.undoManager.add(),
+        () => ed.setDirty && ed.setDirty(true),
+        () => ed[fire]('change'),
+        () => ed.nodeChanged && ed.nodeChanged(),
+        () => ed.save && ed.save(),
+      ]) {
+        try {
+          step();
+        } catch {
+          /* 에디터 버전마다 없는 것이 있다 */
+        }
+      }
+      n++;
+    }
+    setData('pgInsertSync', String(n));
+  });
 
   // 저장될 HTML 미리 보기: 우리 img 중 글자 있는 문단 안에 남는 개수 / 전체 개수
   document.addEventListener('pg:check', () => {

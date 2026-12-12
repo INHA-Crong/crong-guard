@@ -42,6 +42,8 @@ async function analyze(tabId) {
 
 const getState = (tabId) => chrome.runtime.sendMessage({ type: 'GET_STATE', tabId });
 const select = (tabId, itemIds) => chrome.runtime.sendMessage({ type: 'SELECT_SET', tabId, itemIds });
+// 작성창에서 드래그한 글자(와 같은 글자)를 항목으로 더한다. 결과: { ok, added, removed } 또는 { ok: false, reason }
+const addSelection = (tabId) => chrome.runtime.sendMessage({ type: 'ADD_SELECTION_REQUEST', tabId });
 
 const blobToDataUrl = (blob) =>
   new Promise((res) => {
@@ -69,7 +71,6 @@ async function convert(tabId, state, itemIds) {
   for (const it of todo) {
     const r = await renderer.render(it.text, styles && styles[it.itemId]);
     if (r.ok) {
-      r.url = URL.createObjectURL(r.png);
       r.dataUrl = await blobToDataUrl(r.png);
     }
     results.set(rkey(state.analysisId, it.itemId), r);
@@ -126,6 +127,7 @@ export const engine = {
   analyze,
   getState,
   select,
+  addSelection,
   convert,
   insert,
   getResult,

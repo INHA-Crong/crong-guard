@@ -6,6 +6,5 @@
     name: 'demo',
     level: 'full',
     matches: (loc) => (loc.hostname === 'localhost' || loc.hostname === '127.0.0.1') && /^\/demo/.test(loc.pathname),
-    verifyMs: 300,
   });
 })();

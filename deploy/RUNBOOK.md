@@ -84,7 +84,7 @@ curl -i http://<퍼블릭 IP>/health                                       # 403
 curl -i https://xxxx.execute-api.ap-northeast-2.amazonaws.com/demo     # 404
 ```
 - 403이면 헤더 이름·값 또는 파라미터 매핑이 틀린 것. 500·503·504면 API Gateway가 EC2에 닿지 못하는 것 (보안 그룹 80번, nginx 상태, 통합 URL의 DNS가 바뀌지 않았는지).
-- 통합 URL에 `/{proxy}`를 넣는 방식과 파라미터 매핑 입력 방법은 콘솔 화면이 바뀔 수 있다. 막히면 화면을 보여 주면 맞춘다.
+- 통합 URL에 `/{proxy}`를 넣는 방식과 파라미터 매핑 입력 방법은 콘솔 화면이 바뀔 수 있다.
 
 ### CloudFront로 할 때 (승인을 받은 경우만)
 - 보안 그룹의 80번 소스를 **접두사 목록** `com.amazonaws.global.cloudfront.origin-facing`으로 한다 (규칙 한도 60개 중 55개를 쓰므로 다른 규칙과 분리된 그룹을 쓴다).
@@ -92,7 +92,7 @@ curl -i https://xxxx.execute-api.ap-northeast-2.amazonaws.com/demo     # 404
 - 사용자 IP는 `X-Forwarded-For` 맨 끝 값으로 nginx가 읽는다 (`X-PG-Client-IP` 헤더는 없어도 된다).
 
 ## 4. 확장 프로그램 연결
-`https://xxxx.execute-api.ap-northeast-2.amazonaws.com` 주소를 알려 주면 확장의 `API_BASE`, `host_permissions`, 확장 ID 고정(manifest `key`), 데모용 권한 제거를 한다.
+확장의 `extension/config.js` `API_BASE`와 `extension/manifest.json` `host_permissions`를 `https://xxxx.execute-api.ap-northeast-2.amazonaws.com` 주소로 바꾼다. 확장 ID는 manifest의 `key`로 고정되어 있고, 배포용 manifest에는 데모용 권한이 없다.
 서버의 `PG_ALLOWED_ORIGIN=chrome-extension://<확장 ID>` 는 `sudo nano /etc/pii-guard.env` 로 채우고 `sudo systemctl restart pii-guard`.
 
 ## 5. 성능 측정 (서버)

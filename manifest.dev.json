@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "개인정보 보호 글쓰기 도우미",
-  "version": "0.7.0",
-  "description": "블로그 글의 개인정보를 게시 전에 찾아 난독화 이미지로 바꿔 줍니다.",
+  "version": "1.0.0",
+  "description": "글쓰기 화면에서 개인정보를 게시 전에 찾아 난독화 이미지로 바꿔 줍니다.",
   "minimum_chrome_version": "114",
   "permissions": [
     "sidePanel",

@@ -1,5 +1,4 @@
 """FR-03 정규식 탐지: 주민등록번호, 여권번호, 전화번호, 이메일.
-반환 위치(start, end)는 브라우저 문자열(UTF-16 코드 유닛) 기준이다.
 """
 import re
 
@@ -28,17 +27,6 @@ def _valid_rrn(m):
     return 1 <= mm <= 12 and 1 <= dd <= 31
 
 
-def rrn_checksum_ok(digits):
-    """2020.10 이후 발급분은 임의 번호라 검증을 통과하지 못한다. 탐지 조건이 아니라 참고 정보로만 쓴다."""
-    w = [2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5]
-    s = sum(int(d) * x for d, x in zip(digits[:12], w))
-    return (11 - s % 11) % 10 == int(digits[12])
-
-
-def _utf16(text, i):
-    return len(text[:i].encode("utf-16-le")) // 2
-
-
 def find(text):
     """[(start, end, 유형)] Python 문자 위치. 파이프라인은 이걸 쓰고 UTF-16 변환은 마지막에 한 번 한다(3.2.7)."""
     found = []
@@ -56,19 +44,8 @@ def find(text):
     return kept
 
 
-def detect(text):
-    out = []
-    for s, e, typ in find(text):
-        item = {"type": typ, "text": text[s:e], "start": _utf16(text, s), "end": _utf16(text, e), "source": "regex"}
-        if typ == "주민등록번호":
-            digits = re.sub(r"\D", "", text[s:e])
-            item["checksum_ok"] = rrn_checksum_ok(digits)
-        out.append(item)
-    return out
-
-
 def _check():
-    got = lambda t: [(d["type"], d["text"]) for d in detect(t)]
+    got = lambda t: [(typ, t[s:e]) for s, e, typ in find(t)]
     assert got("연락은 010-1234-5678로 주세요.") == [("전화번호", "010-1234-5678")]
     assert got("전화 01012345678, 02-123-4567, 031 123 4567, 1588-1234") == [
         ("전화번호", "01012345678"), ("전화번호", "02-123-4567"), ("전화번호", "031 123 4567"), ("전화번호", "1588-1234")]
@@ -77,7 +54,7 @@ def _check():
     assert got("주민번호 900101-1234567 입니다") == [("주민등록번호", "900101-1234567")]
     assert got("M12345678 과 M123A4567") == [("여권번호", "M12345678"), ("여권번호", "M123A4567")]
     # 주민번호 안의 숫자열은 전화번호로 중복 탐지하지 않는다
-    assert [t for t, _ in detect_types("9001011234567")] == ["주민등록번호"]
+    assert [t for t, _ in got("9001011234567")] == ["주민등록번호"]
     # 오탐 방지
     assert got("가격은 12,345원, 날짜 2026.10.07, 4자리 1234") == []
     assert got("월은 13월이라 901301-1234567 은 아님") == []
@@ -87,14 +64,6 @@ def _check():
     assert got("여권 번호가 M15660145인데") == [("여권번호", "M15660145")]
     assert got("외국인등록번호 900330-6514851") == []
     assert got("인터넷전화 070-2694-1847") == [("전화번호", "070-2694-1847")]
-    # 이모지가 있으면 UTF-16 위치가 파이썬 인덱스와 다르다 (😊 = 2 유닛)
-    d = detect("😊 010-1234-5678")[0]
-    assert (d["start"], d["end"]) == (3, 16), d
-    assert detect("901231-1234567")[0]["checksum_ok"] in (True, False)
-
-
-def detect_types(t):
-    return [(d["type"], d["text"]) for d in detect(t)]
 
 
 if __name__ == "__main__":

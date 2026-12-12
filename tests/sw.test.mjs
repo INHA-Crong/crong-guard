@@ -41,7 +41,7 @@ CONFIG.SERVER_TIMEOUT_MS = 100; // 시험용
 const ok = (b, s = 200) => ({ ok: s < 300, status: s, json: async () => b });
 let snapN = 0;
 contentBehavior = {
-  COLLECT: async () => ({ text, snapshotId: `s${++snapN}`, platform: 'demo', saveGuard: { used: false } }),
+  COLLECT: async () => ({ text, snapshotId: `s${++snapN}`, platform: 'demo' }),
   SET_RESULT: async () => ({ ok: true }),
   HIGHLIGHT: async () => ({ ok: true }),
 };
@@ -152,4 +152,28 @@ contentBehavior.HIGHLIGHT = async () => { throw new Error('no page'); };
 assert.deepEqual(await ask({ type: 'SELECT_SET', tabId: 14, itemIds: ['it-0'] }), { ok: true }, '페이지가 없어도 선택은 저장');
 assert.deepEqual((await tabStore.get(14)).selected, ['it-0']);
 console.log('9 선택 전달 OK');
+
+// 10) 직접 추가: 콘텐츠 코어가 만든 항목을 목록 끝에 붙이고 고른 상태로 둔다. 감싸서 바뀐 항목은 목록과 선택에서 뺀다
+assert.deepEqual(await ask({ type: 'ADD_SELECTION_REQUEST', tabId: 99 }), { ok: false, reason: 'no_result' });
+await tabStore.clear(15);
+contentBehavior.HIGHLIGHT = async () => ({ ok: true });
+await onAnalyzeRequest(15);
+await tabStore.patch(15, { selected: ['it-0', 'it-1'] });
+const snap15 = (await tabStore.get(15)).snapshotId;
+const mk = { itemId: 'mk-1', type: '직접 추가', text: '홍길동이', start: 3, end: 7, source: 'manual' };
+contentBehavior.ADD_SELECTION = async () => ({ ok: true, snapshotId: snap15, items: [mk], removed: ['it-0'] });
+const nb = broadcast.length;
+assert.deepEqual(await ask({ type: 'ADD_SELECTION_REQUEST', tabId: 15 }), { ok: true, added: 1, removed: 1 });
+st = await tabStore.get(15);
+assert.deepEqual(st.items.map((i) => i.itemId), ['it-1', 'mk-1']); assert.deepEqual(st.selected, ['it-1', 'mk-1']);
+assert.ok(broadcast.length > nb, '패널에 바뀐 상태를 알림');
+contentBehavior.ADD_SELECTION = async () => ({ ok: false, reason: 'no_selection' });
+assert.deepEqual(await ask({ type: 'ADD_SELECTION_REQUEST', tabId: 15 }), { ok: false, reason: 'no_selection' });
+contentBehavior.ADD_SELECTION = async () => ({ ok: true, snapshotId: 'old', items: [mk], removed: [] });
+assert.equal((await ask({ type: 'ADD_SELECTION_REQUEST', tabId: 15 })).reason, 'body_changed', '다른 분석의 결과는 받지 않음');
+contentBehavior.ADD_SELECTION = async () => { throw new Error('no page'); };
+assert.equal((await ask({ type: 'ADD_SELECTION_REQUEST', tabId: 15 })).reason, 'page_lost');
+contentBehavior.ADD_SELECTION = async () => ({ ok: true, snapshotId: snap15, items: [{ ...mk, itemId: 'mk-2' }], removed: [], limited: 'many', found: 25 });
+assert.deepEqual(await ask({ type: 'ADD_SELECTION_REQUEST', tabId: 15 }), { ok: true, added: 1, removed: 0, limited: 'many', found: 25 }, '제한 사유를 패널에 전달');
+console.log('10 직접 추가 OK');
 console.log('ALL SW TESTS PASSED');

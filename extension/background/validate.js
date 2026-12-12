@@ -1,7 +1,5 @@
 // 순수 함수 모음 (chrome API를 쓰지 않아 node에서도 시험할 수 있다)
 
-export const TYPES = ['성명', '주민등록번호', '여권번호', '주소', '전화번호', '이메일', '생년월일', '출생지', '성별', '가족정보'];
-
 // 서버에 보내도 되는 본문인지 확인 (설계서 checkBody)
 export function checkBody(text, maxChars) {
   if (typeof text !== 'string' || text.trim() === '') return { ok: false, reason: 'empty_body' };
@@ -39,7 +37,7 @@ export function validateResult(text, res) {
     const si = sentences.findIndex((s) => d.start >= s.start && d.start < s.end);
     return { ...d, itemId: `it-${i}`, sentence: si >= 0 ? si + 1 : null };
   });
-  return { items, sentences, warnings, partial, dropped: dets.length - kept.length };
+  return { items, sentences, warnings, partial };
 }
 
 // 같은 본문인지 비교하는 데 쓰는 해시. 원문 대신 이 값만 저장한다.
